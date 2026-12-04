@@ -98,7 +98,7 @@ java -jar Apple9317-ServerLauncher.jar servers-config.json
 | `broadcast` | `<命令>` | 向所有服务器发送同一命令 |
 | `status` | `<服务器名称>` | 查看指定服务器的状态信息 |
 | `reload` | 无 | 重新加载配置文件（不影响正在运行的服务器） |
-| `update` | `<服务器名称>` / `all` / 无 | 关闭并重新启动服务器以应用更新，不填参数等于更新全部（`all`） |
+| `update` | `<服务器名称>` / `all` / 无 | 关闭并重新启动服务器以应用更新；不填参数会先要求二次确认，`all` 直接更新全部 |
 | `quit`/`exit` | 无 | 安全退出启动器程序(请确保全部服务端均已停止) |
 
 ## 使用示例
@@ -150,7 +150,7 @@ java -jar Apple9317-ServerLauncher.jar servers-config.json
 ```
    update all
 ```
-（只输入 `update` 等价于 `update all`）
+（只输入 `update` 等同于 `update all`，但会先给出警告并要求二次确认：30 秒内再次输入 `update` 才会重启全部服务器，避免误触；`update all` 为显式指定，直接执行）
 
 ## 构建
 
@@ -162,11 +162,11 @@ mvn package
 
 产物：
 
-- `target/Apple9317-ServerLauncher-1.2.2.jar` —— 普通 jar，运行时需要额外提供 `org.json`
-- `target/Apple9317-ServerLauncher-1.2.2-jar-with-dependencies.jar` —— 内含 `org.json`，可直接运行：
+- `target/Apple9317-ServerLauncher-1.2.3.jar` —— 普通 jar，运行时需要额外提供 `org.json`
+- `target/Apple9317-ServerLauncher-1.2.3-jar-with-dependencies.jar` —— 内含 `org.json`，可直接运行：
 
 ```bash
-java -jar target/Apple9317-ServerLauncher-1.2.2-jar-with-dependencies.jar servers-config.json
+java -jar target/Apple9317-ServerLauncher-1.2.3-jar-with-dependencies.jar servers-config.json
 ```
 
 没有安装 Maven 时，可在 Git Bash 等 bash 环境中执行 `./build.sh`，脚本会退化为 `javac` + `jar` 的离线打包，产物路径与 Maven 构建一致。
@@ -183,6 +183,7 @@ java -jar target/Apple9317-ServerLauncher-1.2.2-jar-with-dependencies.jar server
 - `stop <服务器名称> force` 会直接结束进程及其子进程，未保存的数据可能丢失；需要在 30 秒内再次输入同一命令完成二次确认
 - `reload` 会重新读取启动时指定的配置文件；解析失败时保留原配置，已从配置中移除但仍运行的服务器需要手动使用 `stop` 关闭
 - `update [服务器|all]` 会先按 `stop` 的方式正常关闭目标服务器（超时则自动强制结束进程树），确认旧进程退出后重新启动；同一时间只允许执行一个 update 任务
+- 只输入 `update`（重启全部服务器）会先要求二次确认：30 秒内再次输入 `update` 才执行，超时需重新确认；`update all` 直接执行
 - 正在执行 update 的服务器状态显示为「更新中」，此时手动 `start` 该服务器会被拒绝，避免重复拉起进程
 
 ## 常见问题

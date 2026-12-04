@@ -38,6 +38,8 @@ public class ServerLauncher {
     private static final long[] GRACEFUL_STOP_WAITS_MS = {15000L, 10000L, 10000L};
     /** force 停止的二次确认有效期（毫秒） */
     private static final long FORCE_STOP_CONFIRM_WINDOW_MS = 30000L;
+    /** 不带参数的 update（重启全部服务器）的二次确认有效期（毫秒） */
+    private static final long UPDATE_CONFIRM_WINDOW_MS = 30000L;
     /** 强制结束进程后等待其退出的时间（毫秒） */
     private static final long FORCE_STOP_WAIT_MS = 5000L;
 
@@ -51,6 +53,8 @@ public class ServerLauncher {
     /** quit/exit 已经打印过"正在关闭所有服务器..."，避免关闭钩子重复打印 */
     private volatile boolean shutdownMessagePrinted = false;
     private volatile ForceStopRequest pendingForceStop;
+    /** 不带参数的 update 已发出警告，等待用户二次确认 */
+    private volatile PendingUpdateRequest pendingUpdate;
     /** 正在执行 update（重启）的服务器，用于状态展示 */
     private final Set<String> restartingServers = ConcurrentHashMap.newKeySet();
     /** 是否有 update 任务正在执行 */
@@ -239,7 +243,7 @@ public class ServerLauncher {
                         "start <服务器> - 启动指定服务器\n" +
                         "stop <服务器> - 发送 stop/end/exit 正常关闭服务器\n" +
                         "stop <服务器> force - 强制结束服务器进程（需要再次输入确认）\n" +
-                        "update [服务器|all] - 关闭并重新启动服务器以应用更新（不填则更新全部）\n" +
+                        "update [服务器|all] - 关闭并重新启动服务器以应用更新（不填参数会先要求二次确认，all 直接更新全部）\n" +
                         "send <服务器> <命令> - 向指定服务器发送命令\n" +
                         "broadcast <命令> - 向所有服务器发送命令\n" +
                         "status <服务器> - 查看服务器状态\n" +
@@ -437,20 +441,38 @@ public class ServerLauncher {
 
     /**
      * 处理 update 命令：关闭并重新启动服务器，用于应用文件更新（插件/jar/配置等）。
-     * <p>update：等同于 update all；update &lt;服务器&gt;：更新指定服务器；update all：依次更新全部服务器。</p>
+     * <p>update：等同于 update all，但会先要求二次确认；update &lt;服务器&gt;：更新指定服务器；update all：依次更新全部服务器（显式指定，无需确认）。</p>
      */
     private String handleUpdateCommand(String arg) {
         if (updateInProgress) {
             return "错误: 已有 update 任务正在进行中，请等待其完成";
         }
 
+        boolean allTargets = arg.isEmpty() || arg.equalsIgnoreCase("all");
+        if (allTargets && (config == null || config.servers == null || config.servers.length == 0)) {
+            return "配置中没有服务器";
+        }
+
+        // 不带参数的 update 会重启全部服务器，先要求二次确认，避免误触
+        if (arg.isEmpty()) {
+            long now = System.currentTimeMillis();
+            PendingUpdateRequest pending = pendingUpdate;
+            if (pending == null || now - pending.requestedAt > UPDATE_CONFIRM_WINDOW_MS) {
+                pendingUpdate = new PendingUpdateRequest(now);
+                return "警告: update 会依次重启全部 " + config.servers.length + " 个服务器"
+                        + "（关闭并重新启动），期间服务器会短暂离线。\n"
+                        + "如确认，请在 " + (UPDATE_CONFIRM_WINDOW_MS / 1000) + " 秒内再次输入: update\n"
+                        + "（也可以直接输入: update all 跳过确认）";
+            }
+            pendingUpdate = null;
+        } else {
+            pendingUpdate = null;
+        }
+
         List<ServerConfig> targets = new ArrayList<>();
         String targetLabel;
 
-        if (arg.isEmpty() || arg.equalsIgnoreCase("all")) {
-            if (config == null || config.servers == null || config.servers.length == 0) {
-                return "配置中没有服务器";
-            }
+        if (allTargets) {
             for (ServerConfig server : config.servers) {
                 targets.add(server);
             }
@@ -861,6 +883,15 @@ public class ServerLauncher {
 
         ForceStopRequest(String serverName, long requestedAt) {
             this.serverName = serverName;
+            this.requestedAt = requestedAt;
+        }
+    }
+
+    // 待确认的 update（重启全部服务器）请求
+    private static class PendingUpdateRequest {
+        final long requestedAt;
+
+        PendingUpdateRequest(long requestedAt) {
             this.requestedAt = requestedAt;
         }
     }
