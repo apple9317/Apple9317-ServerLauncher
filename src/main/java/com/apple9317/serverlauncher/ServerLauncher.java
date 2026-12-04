@@ -243,7 +243,7 @@ public class ServerLauncher {
                         "start <服务器> - 启动指定服务器\n" +
                         "stop <服务器> - 发送 stop/end/exit 正常关闭服务器\n" +
                         "stop <服务器> force - 强制结束服务器进程（需要再次输入确认）\n" +
-                        "update [服务器|all] - 关闭并重新启动服务器以应用更新（不填参数会先要求二次确认，all 直接更新全部）\n" +
+                        "update [服务器|all] - 关闭并重新启动服务器以应用更新（不填参数会先二次确认；update/update all 只处理 autorun=true 的服务器）\n" +
                         "send <服务器> <命令> - 向指定服务器发送命令\n" +
                         "broadcast <命令> - 向所有服务器发送命令\n" +
                         "status <服务器> - 查看服务器状态\n" +
@@ -441,7 +441,9 @@ public class ServerLauncher {
 
     /**
      * 处理 update 命令：关闭并重新启动服务器，用于应用文件更新（插件/jar/配置等）。
-     * <p>update：等同于 update all，但会先要求二次确认；update &lt;服务器&gt;：更新指定服务器；update all：依次更新全部服务器（显式指定，无需确认）。</p>
+     * <p>update：等同于 update all（只处理 autorun=true 的服务器），但会先要求二次确认；
+     * update &lt;服务器&gt;：更新指定服务器（即使 autorun=false 也按显式请求执行）；
+     * update all：依次更新全部 autorun=true 的服务器（显式指定，无需确认）。</p>
      */
     private String handleUpdateCommand(String arg) {
         if (updateInProgress) {
@@ -453,14 +455,41 @@ public class ServerLauncher {
             return "配置中没有服务器";
         }
 
-        // 不带参数的 update 会重启全部服务器，先要求二次确认，避免误触
+        // update / update all 只处理 autorun=true 的服务器：autorun=false 表示该服务器平时
+        // 不自动运行，update 不应把它启动起来（也不去停止它）。
+        List<ServerConfig> targets = new ArrayList<>();
+        List<String> skipped = new ArrayList<>();
+        if (allTargets) {
+            for (ServerConfig server : config.servers) {
+                if (server.autorun) {
+                    targets.add(server);
+                } else {
+                    skipped.add(server.name);
+                }
+            }
+            if (targets.isEmpty()) {
+                return "配置中没有 autorun=true 的服务器，update/update all 不会启动 autorun=false 的服务器。\n"
+                        + "如需更新某个服务器，请显式指定: update <服务器>";
+            }
+        } else {
+            ServerConfig serverConfig = findServerConfig(arg);
+            if (serverConfig == null) {
+                return "错误: 服务器 '" + arg + "' 不存在";
+            }
+            targets.add(serverConfig);
+            if (!serverConfig.autorun) {
+                System.out.println("注意: 服务器 '" + arg + "' 的 autorun=false，按显式请求更新");
+            }
+        }
+
+        // 不带参数的 update 会重启全部 autorun=true 的服务器，先要求二次确认，避免误触
         if (arg.isEmpty()) {
             long now = System.currentTimeMillis();
             PendingUpdateRequest pending = pendingUpdate;
             if (pending == null || now - pending.requestedAt > UPDATE_CONFIRM_WINDOW_MS) {
                 pendingUpdate = new PendingUpdateRequest(now);
-                return "警告: update 会依次重启全部 " + config.servers.length + " 个服务器"
-                        + "（关闭并重新启动），期间服务器会短暂离线。\n"
+                return "警告: update 会依次重启全部 " + targets.size() + " 个服务器（autorun=true）"
+                        + "，期间服务器会短暂离线。\n"
                         + "如确认，请在 " + (UPDATE_CONFIRM_WINDOW_MS / 1000) + " 秒内再次输入: update\n"
                         + "（也可以直接输入: update all 跳过确认）";
             }
@@ -469,23 +498,7 @@ public class ServerLauncher {
             pendingUpdate = null;
         }
 
-        List<ServerConfig> targets = new ArrayList<>();
-        String targetLabel;
-
-        if (allTargets) {
-            for (ServerConfig server : config.servers) {
-                targets.add(server);
-            }
-            targetLabel = "全部服务器";
-        } else {
-            ServerConfig serverConfig = findServerConfig(arg);
-            if (serverConfig == null) {
-                return "错误: 服务器 '" + arg + "' 不存在";
-            }
-            targets.add(serverConfig);
-            targetLabel = "服务器 '" + arg + "'";
-        }
-
+        String targetLabel = allTargets ? "全部服务器" : "服务器 '" + arg + "'";
         List<String> names = new ArrayList<>();
         for (ServerConfig server : targets) {
             names.add(server.name);
@@ -494,8 +507,12 @@ public class ServerLauncher {
         updateInProgress = true;
         executorService.submit(() -> restartServers(targets));
 
-        return "开始更新 " + targetLabel + "（共 " + targets.size() + " 个）: " + String.join(", ", names)
-                + "\n将依次正常关闭并重新启动，进度见下方输出";
+        StringBuilder message = new StringBuilder("开始更新 " + targetLabel + "（共 " + targets.size() + " 个）: "
+                + String.join(", ", names));
+        if (!skipped.isEmpty()) {
+            message.append("\n跳过 autorun=false 的服务器（不停止也不启动）: ").append(String.join(", ", skipped));
+        }
+        return message.append("\n将依次正常关闭并重新启动，进度见下方输出").toString();
     }
 
     /**
